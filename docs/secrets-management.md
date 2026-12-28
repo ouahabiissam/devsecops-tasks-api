@@ -62,13 +62,20 @@ Developers can install [pre-commit](https://pre-commit.com/) and add a `.pre-com
 
 ## 4. Incident Response Playbook (If a Real Secret Leaks)
 
-> **Critical principle:** Deleting a secret in a follow-up commit does **NOT** remove it from Git history, forks, CI caches, or clones. Any exposed real credential must be treated as **compromised immediately**.
+> **Critical principle:** Deleting or replacing a secret in a follow-up commit does **NOT** remove it from Git history, forks, CI caches, or clones. Any exposed real credential must be treated as **compromised immediately**.
+
+**Why a simple follow-up fix is NOT enough (proven in our lab):**
+- Commit `f093545d5429c7fb759bfc24b499270f584c5df7` added a synthetic test key in `src/main/resources/application-lab.properties`.
+- Commit `653286d` replaced it with `app.api-key=${APP_API_KEY:}` (so the working tree at `HEAD` was clean).
+- Running `gitleaks detect --no-git` reported **`0` leaks** (`exit 0`) — proving why shallow checks (`fetch-depth: 1`) miss leaked history.
+- Running full-history `gitleaks detect --source .` **still detected 1 leak** (`exit 1`) in the earlier commit `f093545d5429c7fb759bfc24b499270f584c5df7`!
+- Even after switching back to clean branch `docs/secrets-remediation`, scanning **all** local refs flagged the commit while `lab/secrets-test` existed locally; scanning `--log-opts=HEAD` confirmed `docs/secrets-remediation` itself has **`0` leaks** (`6` commits scanned).
 
 1. **Contain — Revoke / Rotate immediately:** Disable or rotate the key/token/password at the provider (GitHub, AWS, DB, API vendor) first — before rewriting Git history.
 2. **Assess scope & audit logs:** Check provider audit logs, GitHub Actions logs, and downloaded artifacts for unauthorized usage during the exposure window.
-3. **Remediate application code:** Replace the hardcoded value with an environment variable / secret manager lookup.
+3. **Remediate application code:** Replace the hardcoded value with an environment variable / secret manager lookup (as shown in `.env.example` and `app.api-key=${APP_API_KEY:}`).
 4. **Purge Git history (if required):** Coordinate with the team to remove the file/string from history using `git filter-repo` (never uncoordinated force-pushes on shared branches) and have all collaborators re-clone.
-5. **Re-scan & verify:** Run `gitleaks detect --source . --redact=100` (and confirm GitHub Push Protection & CI `gitleaks` pass cleanly).
+5. **Delete temporary/compromised refs & re-scan:** Delete any local/remote branch holding the leaked commit (and run `git gc --prune=now` locally if needed), then verify `gitleaks detect --source . --redact=100` and CI `gitleaks` (`fetch-depth: 0`) pass cleanly.
 6. **Post-mortem:** Document root cause, rotate any adjacent credentials, and tighten controls (e.g., pre-commit hook or OIDC federation).
 
 ---
@@ -80,8 +87,14 @@ Developers can install [pre-commit](https://pre-commit.com/) and add a `.pre-com
   - `generic-api-key` — **Detected** (`Secret: "REDACTED"`)
   - `aws-access-token` — Gitleaks intentionally allowlists AWS's official documentation example key (`AKIAIOSFODNN7EXAMPLE`); non-allowlisted `AKIA...` test keys or `ghp_...` / generic high-entropy keys are flagged.
   - Exit code: `1` (blocking), raw values fully redacted (`--redact=100`).
-- **Lab branch experiment (`lab/secrets-test`):**
-  > **[TODO — Complete in Prompts 5.2–5.4]**
-  > - Detection evidence (redacted): `reports/before/gitleaks-lab-detected.json`
-  > - Screenshot: `docs/evidence/05-gitleaks-detected.png`
-  > - Clean verification: `reports/after/gitleaks-clean.json`
+- **Lab branch experiment (`lab/secrets-test`, never merged into `main`):**
+
+| Check | Scope | Leaks Found | Exit Code | Evidence |
+|---|---|---|---|---|
+| **Baseline (`main`)** | `7` commits | `0` | `0` | [reports/before/gitleaks.json](../reports/before/gitleaks.json) |
+| **Synthetic secret added (`lab/secrets-test`)** | `9` commits (incl. `f093545`) | **`1` (`generic-api-key`, redacted)** | **`1`** | [reports/before/gitleaks-lab-detected.json](../reports/before/gitleaks-lab-detected.json), [05-gitleaks-detected.png](evidence/05-gitleaks-detected.png) |
+| **After replacement commit (`653286d`), `--no-git`** | Working tree only | `0` | `0` | *(proves shallow scan misses history)* |
+| **After replacement commit (`653286d`), full history** | `11` commits | **`1` (still flags `f093545`)** | **`1`** | *(proves deletion commit does NOT erase history)* |
+| **Clean branch (`docs/secrets-remediation`, `--log-opts=HEAD`)** | `6` commits (no secret commit) | **`0`** | **`0`** | [reports/after/gitleaks-clean.json](../reports/after/gitleaks-clean.json) |
+
+*(Note: `sk-fake-...` was skipped by Gitleaks' built-in `fake` stopword list; amending the lab commit to a synthetic `sk-test-...` key triggered `generic-api-key` at `src/main/resources/application-lab.properties:3` with entropy `4.2715983`. Audit confirmed `0` unredacted occurrences across all files in `reports/`.)*
