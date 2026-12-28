@@ -1,0 +1,41 @@
+# Initial CI Pipeline (Partie 3.1)
+# NOTE — Items intentionally left to harden in Phase 3.2 (Prompt 3.3):
+#   1. Add explicit top-level & per-job least-privilege `permissions` (currently uses repo default token scope).
+#   2. Pin all third-party GitHub Actions to full 40-character commit SHAs instead of mutable tags (`@v4`).
+#   3. Set `persist-credentials: false` on `actions/checkout`.
+#   4. Add `concurrency` control and `timeout-minutes` limits.
+#   5. Add security scanning jobs (Semgrep, Gitleaks, Trivy, Syft, Attestations, Security Gate) in Phases 4–10.
+
+name: CI Security Pipeline
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    name: Build, Test & Package
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4 # TODO (Phase 3.2): pin to full 40-char commit SHA & set persist-credentials: false
+
+      - name: Set up Java 21 (Temurin) with Maven cache
+        uses: actions/setup-java@v4 # TODO (Phase 3.2): pin to full 40-char commit SHA
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'maven'
+
+      - name: Compile, test (JUnit), and package JAR
+        run: mvn -B clean verify
+
+      - name: Upload built JAR artifact
+        uses: actions/upload-artifact@v4 # TODO (Phase 3.2): pin to full 40-char commit SHA
+        with:
+          name: tasks-api-jar
+          path: target/*.jar
+          if-no-files-found: error
