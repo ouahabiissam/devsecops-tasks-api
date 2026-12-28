@@ -1,10 +1,10 @@
-# Initial CI Pipeline (Partie 3.1)
-# NOTE — Items intentionally left to harden in Phase 3.2 (Prompt 3.3):
-#   1. Add explicit top-level & per-job least-privilege `permissions` (currently uses repo default token scope).
-#   2. Pin all third-party GitHub Actions to full 40-character commit SHAs instead of mutable tags (`@v4`).
-#   3. Set `persist-credentials: false` on `actions/checkout`.
-#   4. Add `concurrency` control and `timeout-minutes` limits.
-#   5. Add security scanning jobs (Semgrep, Gitleaks, Trivy, Syft, Attestations, Security Gate) in Phases 4–10.
+# Hardened CI Security Pipeline (Partie 3.2)
+# - Explicit workflow-level minimal permissions (`permissions: {}`) + per-job least privilege
+# - All third-party GitHub Actions pinned by verified full 40-character commit SHA
+# - `persist-credentials: false` on `actions/checkout`
+# - `concurrency` cancellation + job `timeout-minutes`
+# - Uses `pull_request` (never `pull_request_target` with PR checkout) and no privileged secrets
+# - Security scanning jobs (Semgrep, Gitleaks, Trivy, Syft, Attestations, Security Gate) added in Phases 4–10
 
 name: CI Security Pipeline
 
@@ -14,17 +14,30 @@ on:
   pull_request:
     branches: [ main ]
 
+# Deny all GITHUB_TOKEN scopes by default; each job must explicitly opt in.
+permissions: {}
+
+# Safely cancel redundant in-progress runs for the same branch or PR (never cancels `main` pushes mid-way).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build-and-test:
     name: Build, Test & Package
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4 # TODO (Phase 3.2): pin to full 40-char commit SHA & set persist-credentials: false
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Java 21 (Temurin) with Maven cache
-        uses: actions/setup-java@v4 # TODO (Phase 3.2): pin to full 40-char commit SHA
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -34,8 +47,9 @@ jobs:
         run: mvn -B clean verify
 
       - name: Upload built JAR artifact
-        uses: actions/upload-artifact@v4 # TODO (Phase 3.2): pin to full 40-char commit SHA
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tasks-api-jar
           path: target/*.jar
           if-no-files-found: error
+          retention-days: 14
