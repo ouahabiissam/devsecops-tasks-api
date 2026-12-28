@@ -1,27 +1,27 @@
 package com.example.tasksapi.lab;
 
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * LAB ONLY — DO NOT MERGE INTO main OR DEPLOY.
- * Isolated demonstration class containing an intentional SQL injection flaw
- * to verify Semgrep SAST detection (Partie 4).
+ * LAB ONLY — Remediated version of the SQL injection demo (Partie 4).
+ * Uses a parameterized PreparedStatement instead of string concatenation.
  */
 public class UnsafeQueryDemo {
 
-    public List<String> findTitlesUnsafe(Connection connection, String userInput) throws SQLException {
+    public List<String> findTitlesSafe(Connection connection, String userInput) throws SQLException {
         List<String> titles = new ArrayList<>();
-        // INTENTIONAL SAST FLAW: string concatenation passed to JDBC Statement.executeQuery
-        String query = "SELECT title FROM tasks WHERE title = '" + userInput + "'";
-        try (Statement statement = connection.createStatement();
-             ResultSet rs = statement.executeQuery(query)) {
-            while (rs.next()) {
-                titles.add(rs.getString("title"));
+        String query = "SELECT title FROM tasks WHERE title = ?";
+        try (PreparedStatement statement = connection.prepareStatement(query)) {
+            statement.setString(1, userInput);
+            try (ResultSet rs = statement.executeQuery()) {
+                while (rs.next()) {
+                    titles.add(rs.getString("title"));
+                }
             }
         }
         return titles;
