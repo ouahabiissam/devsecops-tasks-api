@@ -53,3 +53,41 @@ jobs:
           path: target/*.jar
           if-no-files-found: error
           retention-days: 14
+
+  semgrep:
+    name: SAST (Semgrep)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run Semgrep SAST scan
+        run: |
+          mkdir -p reports
+          docker run --rm \
+            -v "${GITHUB_WORKSPACE}:/src" \
+            -w /src \
+            semgrep/semgrep@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40 \
+            semgrep scan \
+              --metrics=off \
+              --config p/java \
+              --config p/owasp-top-ten \
+              --config p/security-audit \
+              --json -o reports/semgrep.json \
+              src/
+
+      - name: Upload Semgrep report artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: semgrep-report
+          path: reports/semgrep.json
+          if-no-files-found: warn
+          retention-days: 14
+

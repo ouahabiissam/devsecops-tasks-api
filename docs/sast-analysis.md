@@ -1,0 +1,104 @@
+# SAST Analysis with Semgrep (`Partie 4`)
+
+Static Application Security Testing (SAST) analyzes source code without executing it to detect dangerous APIs, missing input validation, injection risks, improper sensitive data handling, and insecure coding patterns.
+
+---
+
+## 1. Scan Scope, Tool & Rulesets
+
+- **Tool:** Semgrep `1.189.0` (OSS engine)
+- **Container Image (pinned by digest):** `semgrep/semgrep@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40`
+- **Target:** `src/` (11 Git-tracked files scanned; 2 files in `src/test/` skipped by default `.semgrepignore` patterns)
+- **Rulesets used:**
+  - `p/java` — Java language security rules (includes Spring / JDBC / servlet / deserialization / crypto checks)
+  - `p/owasp-top-ten` — OWASP Top 10 categories (injection, broken access control, security misconfiguration, sensitive data exposure, etc.)
+  - `p/security-audit` — Security auditing rules for risky APIs and bad coding practices
+  - *(Note: `p/spring` returned `HTTP 404` on the Semgrep Registry during testing on `2026-12-28`, so it was excluded; Spring/Java checks are covered under `p/java`, `p/owasp-top-ten`, and `p/security-audit`.)*
+- **Rules loaded / executed:** `690` community code rules loaded; `94` applicable rules run (`86` `java` + `8` `<multilang>`).
+- **Privacy flag:** `--metrics=off`
+- **Artifacts produced:**
+  - [reports/before/semgrep.json](../reports/before/semgrep.json)
+  - [reports/before/semgrep.txt](../reports/before/semgrep.txt)
+- **Reproduction scripts:** [scripts/run-sast.ps1](../scripts/run-sast.ps1) and [scripts/run-sast.sh](../scripts/run-sast.sh)
+
+### Files Scanned (11)
+1. `src/main/java/com/example/tasksapi/TasksApiApplication.java`
+2. `src/main/java/com/example/tasksapi/controller/TaskController.java`
+3. `src/main/java/com/example/tasksapi/dto/ErrorResponse.java`
+4. `src/main/java/com/example/tasksapi/dto/TaskRequest.java`
+5. `src/main/java/com/example/tasksapi/dto/TaskResponse.java`
+6. `src/main/java/com/example/tasksapi/exception/GlobalExceptionHandler.java`
+7. `src/main/java/com/example/tasksapi/exception/TaskNotFoundException.java`
+8. `src/main/java/com/example/tasksapi/model/Task.java`
+9. `src/main/java/com/example/tasksapi/repository/TaskRepository.java`
+10. `src/main/java/com/example/tasksapi/service/TaskService.java`
+11. `src/main/resources/application.properties`
+
+### Security Categories Covered
+| Category | Coverage in `tasks-api` Baseline |
+|---|---|
+| **Dangerous functions / configurations** | No reflection, `Runtime.exec`, unsafe deserialization, or `spring.h2.console.enabled=true` |
+| **Input validation** | `@Valid` on `TaskController`, `@NotBlank` and `@Size` constraints on `TaskRequest` and `Task` |
+| **Injection risks (SQLi, command, etc.)** | Spring Data JPA (`JpaRepository`) parameterized queries only; no raw SQL concatenation |
+| **Sensitive data handling** | No hardcoded credentials; `GlobalExceptionHandler` and `application.properties` suppress stack traces and internal exception details |
+| **Bad security practices** | Constructor injection, Java records for DTOs, read-only transactions where appropriate |
+
+---
+
+## 2. Baseline Scan Summary
+
+| Severity | Findings Count | Blocking? |
+|---|---|---|
+| **ERROR** (High / Critical) | `0` | No |
+| **WARNING** (Medium) | `0` | No |
+| **INFO** (Low) | `0` | No |
+| **Scan / Parse Errors** | `0` | — |
+| **Total** | **`0`** | — |
+
+Parsed lines: `~100.0%` (`0` errors, `0` skipped rules).
+
+---
+
+## 3. False Positive vs. True Positive Analysis
+
+Because our minimal baseline application was built with secure defaults (Spring Data JPA, Bean Validation, DTO records, no raw SQL, no secrets, disabled H2 console, suppressed stack traces), the baseline scan reported **0 findings (0 true positives, 0 false positives)**.
+
+### Realistic Java/Spring Boot False Positive Example (Triage Methodology)
+In real-world Java projects, Semgrep OSS can emit **false positives** when taint analysis lacks full cross-file context. Example:
+
+```java
+// Often flagged by generic string-concatenation SQL rules:
+String orderClause = allowedColumns.getOrDefault(sortParam, "created_at"); // strict allowlist
+String sql = "SELECT id, title FROM tasks ORDER BY " + orderClause;
+jdbcTemplate.query(sql, rowMapper);
+```
+
+- **Why a rule may flag it:** Dynamic string concatenation passed to `jdbcTemplate.query(...)` matches a SQL injection sink pattern.
+- **Why it is a false positive (if verified):** `orderClause` can only ever hold hardcoded constant column names from a strict allowlist map — attacker input never reaches the SQL string.
+- **Safe triage & exception handling:**
+  1. Confirm the data flow manually (verify no untrusted input bypasses validation/allowlist).
+  2. Prefer refactoring to safe APIs (Spring Data `Sort` / `PreparedStatement`) whenever practical.
+  3. Only suppress with `# nosemgrep: <rule-id>` **plus** a written justification comment and review date if refactoring is impractical.
+  4. Never suppress an entire directory or disable whole rulesets (`p/owasp-top-ten`) globally.
+
+---
+
+## 4. CI/CD Integration
+
+Added the `semgrep` job to [ci-security.yml](../.github/workflows/ci-security.yml):
+- **Permissions:** Explicit `contents: read` (least privilege).
+- **Pinned dependencies:** Uses the already-verified 40-char SHA-pinned `actions/checkout` (`v7.0.1`) and `actions/upload-artifact` (`v7.0.2`), plus `semgrep/semgrep` pinned by immutable digest `sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40`.
+- **Artifact retention:** Uploads `reports/semgrep.json` as `semgrep-report` (`if: always()`, `retention-days: 14`).
+- **Timeout:** `timeout-minutes: 15`.
+
+*(Note: Blocking mode `--error` will be formalized as a mandatory Security Gate in Phase 10 / `security-gate`.)*
+
+---
+
+## 5. Lab Verification (Before / After Fix)
+
+> **[TODO — Complete in Prompts 4.2–4.4]**
+> - Lab branch: `lab/sast-test`
+> - Intentional flaw: SQL injection via JDBC string concatenation
+> - Detection evidence: `reports/before/semgrep-lab-detected.json`, `docs/evidence/03-semgrep-detected.png`
+> - Remediation evidence: `reports/after/semgrep-lab-fixed.json`, `docs/evidence/04-semgrep-fixed.png`
