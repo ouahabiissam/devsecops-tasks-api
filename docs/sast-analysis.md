@@ -97,8 +97,44 @@ Added the `semgrep` job to [ci-security.yml](../.github/workflows/ci-security.ym
 
 ## 5. Lab Verification (Before / After Fix)
 
-> **[TODO — Complete in Prompts 4.2–4.4]**
-> - Lab branch: `lab/sast-test`
-> - Intentional flaw: SQL injection via JDBC string concatenation
-> - Detection evidence: `reports/before/semgrep-lab-detected.json`, `docs/evidence/03-semgrep-detected.png`
-> - Remediation evidence: `reports/after/semgrep-lab-fixed.json`, `docs/evidence/04-semgrep-fixed.png`
+On temporary branch `lab/sast-test`, we introduced an isolated SQL injection flaw in `src/main/java/com/example/tasksapi/lab/UnsafeQueryDemo.java` (never merged into `main` or deployed), verified detection both locally and in GitHub Actions, then remediated it using a parameterized `PreparedStatement`.
+
+| Field | Before (Vulnerable) | After (Fixed) |
+|---|---|---|
+| **Branch** | `lab/sast-test` | `lab/sast-test` |
+| **Files Scanned** | `12` (`94` rules run) | `12` (`94` rules run) |
+| **Findings Count** | **`1` (`1` blocking)** | **`0` (`0` blocking)** |
+| **Rule ID** | `java.lang.security.audit.formatted-sql-string.formatted-sql-string` | — |
+| **Severity** | `ERROR` | — |
+| **Classification** | `CWE-89` (SQL Injection), `OWASP A05:2025 - Injection` (`A03:2021`) | — |
+| **Location** | `UnsafeQueryDemo.java:22` | — |
+| **Saved Local Evidence** | `reports/before/semgrep-lab-detected.json` & `.txt` | `reports/after/semgrep-lab-fixed.json` & `.txt` |
+| **CI Artifact Verified** | GitHub Actions `semgrep-report` confirmed exact same `1` finding (`ERROR`, line `22`) | Confirmed clean in [04-semgrep-fixed.png](evidence/04-semgrep-fixed.png) |
+| **Screenshot** | [03-semgrep-detected.png](evidence/03-semgrep-detected.png) | [04-semgrep-fixed.png](evidence/04-semgrep-fixed.png) |
+
+### Vulnerable Snippet (Before)
+```java
+String query = "SELECT title FROM tasks WHERE title = '" + userInput + "'";
+try (Statement statement = connection.createStatement();
+     ResultSet rs = statement.executeQuery(query)) {
+    while (rs.next()) {
+        titles.add(rs.getString("title"));
+    }
+}
+```
+
+### Remediated Snippet (After)
+```java
+String query = "SELECT title FROM tasks WHERE title = ?";
+try (PreparedStatement statement = connection.prepareStatement(query)) {
+    statement.setString(1, userInput);
+    try (ResultSet rs = statement.executeQuery()) {
+        while (rs.next()) {
+            titles.add(rs.getString("title"));
+        }
+    }
+}
+```
+
+**Verification result:** Re-running Semgrep `1.189.0` (`p/java`, `p/owasp-top-ten`, `p/security-audit`) on all `12` Git-tracked files returned **`0` findings (`0` blocking)** and `mvn -B -q test-compile` exited `0`. (In production code, `tasks-api` uses Spring Data JPA `JpaRepository`, which parameterizes queries by default.)
+
