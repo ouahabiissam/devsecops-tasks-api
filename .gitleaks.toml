@@ -1,0 +1,12 @@
+title = "tasks-api Gitleaks Configuration"
+
+[extend]
+# Inherit all built-in Gitleaks default rules (AWS, GitHub, GitLab, Slack,
+# private keys, generic high-entropy API keys, etc.).
+useDefault = true
+
+# Policy:
+# - Never allowlist broad directories such as `src/` or `reports/`.
+# - Always run Gitleaks with `--redact` so raw secret values are never stored in reports.
+# - Any future allowlist entry must be narrow (exact path/regex/fingerprint),
+#   technically justified, and reviewed in a Pull Request.
