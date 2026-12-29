@@ -26,8 +26,11 @@ Write-Host "File:   $ArtifactPath"
 Write-Host "SHA256: $origHash"
 
 Write-Host "`n=== 2. Verifying Genuine Artifact Provenance ($Repo) ==="
+$prevEAP = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
 $verifyOut = & gh attestation verify $ArtifactPath --repo $Repo --format json 2>&1
 $verifyExit = $LASTEXITCODE
+$ErrorActionPreference = $prevEAP
 $verifyOut | Out-File -FilePath $validJsonOut -Encoding utf8
 
 if ($verifyExit -ne 0) {
@@ -44,12 +47,11 @@ try {
     $parsed = ($verifyOut -join "`n") | ConvertFrom-Json
     if ($parsed -and $parsed.Count -gt 0) {
         $cert = $parsed[0].verificationResult.signature.certificate
-        $ext = $cert.extensions
         Write-Host "  Signer SAN:   $($cert.subjectAlternativeName)"
         Write-Host "  Issuer:       $($cert.issuer)"
-        Write-Host "  Source Repo:  $($ext.sourceRepositoryURI)"
-        Write-Host "  Source Ref:   $($ext.sourceRepositoryRef)"
-        Write-Host "  Build Signer: $($ext.buildSignerURI)"
+        Write-Host "  Source Repo:  $($cert.sourceRepositoryURI)"
+        Write-Host "  Source Ref:   $($cert.sourceRepositoryRef)"
+        Write-Host "  Build Signer: $($cert.buildSignerURI)"
     }
 } catch {
     Write-Host "  (Inspect $validJsonOut for full certificate and predicate details.)"
@@ -65,8 +67,11 @@ if ($TestTamper) {
         Write-Host "Tampered file:   $tamperedPath"
         Write-Host "Tampered SHA256: $tamperedHash"
 
-        $tamperOut = & gh attestation verify $tamperedPath --repo $Repo 2>&1
+        $prevEAP = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        $tamperOut = & gh attestation verify $tamperedPath --repo $Repo 2>&1 | ForEach-Object { $_.ToString() }
         $tamperExit = $LASTEXITCODE
+        $ErrorActionPreference = $prevEAP
         @(
             "Original SHA256: $origHash"
             "Tampered SHA256: $tamperedHash"
