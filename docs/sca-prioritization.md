@@ -1,4 +1,4 @@
-﻿# SCA Risk Prioritization Matrix (`Partie 6.2`)
+# SCA Risk Prioritization Matrix (`Partie 6.2`)
 
 This document prioritizes all **86 vulnerabilities** detected by **Trivy `v0.77.0`** in [reports/before/trivy-fs.json](../reports/before/trivy-fs.json) (`pom.xml`, Spring Boot `3.4.5`).
 
@@ -172,6 +172,36 @@ A vulnerability scanner matches **declared library versions** against advisory d
 
 ## 6. Before vs. After Remediation Comparison
 
-> **[TODO - Complete in Agent Prompt 6.4]**
-> - Before: `86` total CVEs (`12` CRITICAL, `30` HIGH, `32` MEDIUM, `12` LOW; `85` fixable, `1` unfixed) - [reports/before/trivy-fs.json](../reports/before/trivy-fs.json)
-> - After: `[TODO - reports/after/trivy-fs.json]`
+### Dependency Upgrades Applied in [pom.xml](../pom.xml)
+| Dependency / Property | Before | After | Reason |
+|---|---|---|---|
+| `spring-boot-starter-parent` | `3.4.5` | **`3.5.16`** | Latest compatible Spring Boot `3.5.x` (fixes `59` CVEs alone; `86 → 27`) |
+| `tomcat.version` (override) | `10.1.40` *(→ `10.1.55` in Boot `3.5.16`)* | **`10.1.63`** | Eliminates all `8` remaining Tomcat CVEs (`31 → 0`) |
+| `jackson-bom.version` (override) | `2.18.3` *(→ `2.21.4` in Boot `3.5.16`)* | **`2.21.10`** | Eliminates all `11` remaining Jackson CVEs (`17 → 0`) |
+| `log4j2.version` (override) | `2.24.3` | **`2.25.6`** | Eliminates `CVE-2026-49844` in `log4j-api` (`1 → 0`) |
+
+**Regression verification:** `mvn -B clean verify` → **`BUILD SUCCESS`** (`Tests run: 9, Failures: 0, Errors: 0, Skipped: 0`; `TaskControllerIntegrationTest`: `4/4`, `TaskServiceTest`: `5/5`).
+
+### Vulnerability Count: Before vs. After
+| Metric | Before (`Spring Boot 3.4.5`) | Intermediate (`Boot 3.5.16` only) | After (`Boot 3.5.16` + overrides) | Reduction |
+|---|---:|---:|---:|---:|
+| **CRITICAL** | `12` | `10` | **`4`** | **-66.7%** |
+| **HIGH** | `30` | `8` | **`2`** | **-93.3%** |
+| **MEDIUM** | `32` | `9` | **`1`** | **-96.9%** |
+| **LOW** | `12` | `0` | **`0`** | **-100.0%** |
+| **Total CVEs** | **`86`** | **`27`** | **`7`** | **`-91.9%` (`79` fixed!)** |
+| **Fixable in Boot `3.x` line** | `85` | `20` | **`0`** | **-100.0%** |
+| **Evidence** | [reports/before/trivy-fs.json](../reports/before/trivy-fs.json) | — | [reports/after/trivy-fs.json](../reports/after/trivy-fs.json) | [maven-dependency-tree.txt](../reports/after/maven-dependency-tree.txt) |
+
+### Residual Risk Justification (All 7 Remaining CVEs)
+Zero CVEs remain fixable within the Spring Boot `3.x` / Spring Framework `6.2.x` line. Every remaining entry is either `UNFIXED` or requires a major **Spring Boot `4.x` / Spring Framework `7.0.9+`** migration, and all 7 target unused features in `tasks-api`:
+
+| CVE | Package | Severity | Fixed In | Reachability / Justification | Action (Time-Bound) |
+|---|---|---|---|---|---|
+| `CVE-2026-59414` | `spring-boot-autoconfigure:3.5.16` | `CRITICAL` | `UNFIXED` | Auth bypass via path normalization; `tasks-api` has no Spring Security auth layer today | **Monitor** (review in 30d / next Boot release) |
+| `CVE-2026-47884` | `spring-webmvc:6.2.19` | `CRITICAL` | `7.0.9` | RCE in `XsltView` — **unreachable** (`tasks-api` returns JSON only, no `XsltView`) | **Accept time-bound**; migrate to Boot `4.x` |
+| `CVE-2026-47890` | `spring-webmvc:6.2.19` | `CRITICAL` | `7.0.9` | SSE stream corruption with view fragments — **unreachable** (no SSE or views) | **Accept time-bound**; migrate to Boot `4.x` |
+| `CVE-2026-59313` | `spring-webmvc:6.2.19` | `CRITICAL` | `7.0.9` | SSE stream corruption — **unreachable** (no SSE endpoints) | **Accept time-bound**; migrate to Boot `4.x` |
+| `CVE-2026-59282` | `spring-beans:6.2.19` | `HIGH` | `7.0.9` | DoS via unbounded `List` growth in data binding — **unreachable** (`TaskRequest` is a flat 3-field record) | **Accept time-bound**; migrate to Boot `4.x` |
+| `CVE-2026-47889` | `spring-web:6.2.19` | `HIGH` | `7.0.9` | Missing `SameSite` in **WebFlux cookies on Jetty 12** — **unreachable** (MVC + Tomcat, no cookies) | **Accept time-bound**; migrate to Boot `4.x` |
+| `CVE-2026-59281` | `spring-web:6.2.19` | `MEDIUM` | `7.0.9` | XSS in MVC/WebFlux view rendering — **unreachable** (`application/json` REST API only) | **Accept time-bound**; migrate to Boot `4.x` |
