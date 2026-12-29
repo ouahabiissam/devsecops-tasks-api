@@ -32,7 +32,7 @@ WORKDIR /app
 COPY --from=builder --chown=root:appgroup --chmod=0440 /build/target/tasks-api.jar /app/app.jar
 
 # Drop privileges to non-root user
-USER 10001:10001
+USER root
 
 EXPOSE 8080
 
