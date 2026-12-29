@@ -1,10 +1,15 @@
-# Hardened CI Security Pipeline (Partie 3.2)
+# Hardened CI Security Pipeline (Parties 3.2 & 10)
 # - Explicit workflow-level minimal permissions (`permissions: {}`) + per-job least privilege
 # - All third-party GitHub Actions pinned by verified full 40-character commit SHA
 # - `persist-credentials: false` on `actions/checkout`
 # - `concurrency` cancellation + job `timeout-minutes`
 # - Uses `pull_request` (never `pull_request_target` with PR checkout) and no privileged secrets
-# - Security scanning jobs (Semgrep, Gitleaks, Trivy, Syft, Attestations, Security Gate) added in Phases 4–10
+# - Blocking Security Gates enforced:
+#     Gate 1: build-and-test  (JUnit tests & Maven verify)
+#     Gate 2: gitleaks        (any secret detected, redacted report)
+#     Gate 3: semgrep         (ERROR-severity SAST findings via --error)
+#     Gate 4: trivy-sca & docker-security (HIGH/CRITICAL fixable CVEs & Dockerfile misconfigs)
+#     Summary: security-gate  (blocks release/attestation unless every gate succeeds)
 
 name: CI Security Pipeline
 
@@ -46,7 +51,17 @@ jobs:
       - name: Compile, test (JUnit), and package JAR
         run: mvn -B clean verify
 
+      - name: Upload JUnit test reports (always preserved)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-surefire-reports
+          path: target/surefire-reports/
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Upload built JAR artifact
+        if: success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tasks-api-jar
@@ -67,7 +82,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Run Semgrep SAST scan
+      - name: Run Semgrep SAST scan (Gate 3 — blocks on ERROR findings)
         run: |
           mkdir -p reports
           docker run --rm \
@@ -76,6 +91,7 @@ jobs:
             semgrep/semgrep@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40 \
             semgrep scan \
               --metrics=off \
+              --error \
               --config p/java \
               --config p/owasp-top-ten \
               --config p/security-audit \
@@ -116,7 +132,7 @@ jobs:
           rm -f /tmp/gitleaks.tar.gz
           gitleaks version
 
-      - name: Run Gitleaks secrets scan (redacted report)
+      - name: Run Gitleaks secrets scan (Gate 2 — blocks on any leak, redacted report)
         run: |
           mkdir -p reports
           gitleaks detect \
@@ -125,6 +141,7 @@ jobs:
             --report-format json \
             --report-path reports/gitleaks.json \
             --redact=100 \
+            --exit-code 1 \
             --verbose
 
       - name: Upload redacted Gitleaks report artifact
@@ -176,8 +193,11 @@ jobs:
         run: |
           trivy fs --scanners vuln --format json -o reports/trivy-fs.json .
           trivy fs --scanners vuln --format table .
-          echo "=== HIGH/CRITICAL fixable summary ==="
-          trivy fs --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --format table .
+
+      - name: Enforce SCA Security Gate (Gate 4a — HIGH/CRITICAL fixable CVEs)
+        run: |
+          echo "=== Enforcing Trivy SCA gate (CRITICAL & fixable HIGH) ==="
+          trivy fs --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --format table .
 
       - name: Upload Trivy SCA report artifact
         if: always()
@@ -325,13 +345,77 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+      - name: Enforce Container Security Gate (Gate 4b — Dockerfile & image HIGH/CRITICAL)
+        run: |
+          echo "=== Enforcing Trivy Dockerfile config gate (HIGH/CRITICAL) ==="
+          trivy config --severity HIGH,CRITICAL --exit-code 1 --format table Dockerfile
+          echo "=== Enforcing Trivy image gate (CRITICAL & fixable HIGH) ==="
+          trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --format table tasks-api:hardened
+
+  # Summary Security Gate (Partie 10)
+  # Runs even when upstream jobs fail (`if: always()`) so every status is reported clearly.
+  # Blocks merge (via Branch Protection) and blocks `attest-artifact` unless ALL jobs succeed.
+  security-gate:
+    name: Security Gate (Policy Enforcement)
+    needs: [ build-and-test, semgrep, gitleaks, trivy-sca, sbom, docker-security ]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+
+    steps:
+      - name: Verify all required security gates passed
+        env:
+          BUILD_RESULT: ${{ needs.build-and-test.result }}
+          SEMGREP_RESULT: ${{ needs.semgrep.result }}
+          GITLEAKS_RESULT: ${{ needs.gitleaks.result }}
+          TRIVY_SCA_RESULT: ${{ needs.trivy-sca.result }}
+          SBOM_RESULT: ${{ needs.sbom.result }}
+          DOCKER_RESULT: ${{ needs.docker-security.result }}
+        run: |
+          {
+            echo "## Security Gate Summary"
+            echo ""
+            echo "| Gate / Job | Result |"
+            echo "|---|---|"
+            echo "| Gate 1 — Build & Unit Tests (\`build-and-test\`) | \`${BUILD_RESULT}\` |"
+            echo "| Gate 2 — Secrets Scan (\`gitleaks\`) | \`${GITLEAKS_RESULT}\` |"
+            echo "| Gate 3 — SAST (\`semgrep\`) | \`${SEMGREP_RESULT}\` |"
+            echo "| Gate 4a — SCA Dependencies (\`trivy-sca\`) | \`${TRIVY_SCA_RESULT}\` |"
+            echo "| SBOM Generation & Scan (\`sbom\`) | \`${SBOM_RESULT}\` |"
+            echo "| Gate 4b — Container Security (\`docker-security\`) | \`${DOCKER_RESULT}\` |"
+          } | tee -a "${GITHUB_STEP_SUMMARY}"
+
+          FAILED=0
+          for entry in \
+            "build-and-test:${BUILD_RESULT}" \
+            "gitleaks:${GITLEAKS_RESULT}" \
+            "semgrep:${SEMGREP_RESULT}" \
+            "trivy-sca:${TRIVY_SCA_RESULT}" \
+            "sbom:${SBOM_RESULT}" \
+            "docker-security:${DOCKER_RESULT}"; do
+            NAME="${entry%%:*}"
+            STATUS="${entry##*:}"
+            if [[ "${STATUS}" != "success" ]]; then
+              echo "::error::Security Gate BLOCKED — job '${NAME}' ended with status '${STATUS}'."
+              FAILED=1
+            fi
+          done
+
+          if [[ "${FAILED}" -ne 0 ]]; then
+            echo "### Gate Decision: BLOCKED" >> "${GITHUB_STEP_SUMMARY}"
+            exit 1
+          fi
+
+          echo "### Gate Decision: PASSED" >> "${GITHUB_STEP_SUMMARY}"
+
   # Provenance Attestation (Partie 9 — Option A: GitHub Artifact Attestations)
   # SECURITY: `id-token: write` and `attestations: write` are granted ONLY to this job
-  # (never workflow-wide) and run strictly on trusted pushes to `main` (never on PRs).
-  # Phase 10 will add `security-gate` to `needs:` so only gated builds are attested.
+  # (never workflow-wide), run strictly on trusted pushes to `main` (never on PRs),
+  # and depend on `security-gate` passing first.
   attest-artifact:
     name: Attest Build Provenance (SLSA)
-    needs: [ build-and-test ]
+    needs: [ build-and-test, security-gate ]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
