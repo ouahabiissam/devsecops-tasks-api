@@ -1,0 +1,37 @@
+# Version control & CI metadata
+.git
+.github
+.gitignore
+.gitleaks.toml
+.semgrep
+
+# Documentation, reports, scripts, and course files
+docs
+reports
+scripts
+Files
+*.md
+
+# Local build output (compiled fresh inside the Docker build stage)
+target
+
+# Secrets, keys, and local environment files
+*.env
+.env*
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+
+# IDE & OS artifacts
+.idea
+.vscode
+*.iml
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Container build definitions
+Dockerfile*
+.dockerignore

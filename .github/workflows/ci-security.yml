@@ -256,6 +256,76 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+  docker-security:
+    name: Container Security (Trivy & Syft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download and verify Trivy v0.77.0 binary
+        run: |
+          TRIVY_VERSION="0.77.0"
+          TRIVY_SHA256="c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
+          curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" -o /tmp/trivy.tar.gz
+          echo "${TRIVY_SHA256}  /tmp/trivy.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/trivy.tar.gz -C /tmp trivy
+          sudo mv /tmp/trivy /usr/local/bin/trivy
+          rm -f /tmp/trivy.tar.gz
+          trivy --version
+
+      - name: Download and verify Syft v1.58.0 binary
+        run: |
+          SYFT_VERSION="1.58.0"
+          SYFT_SHA256="8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8"
+          curl -fsSL "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz" -o /tmp/syft.tar.gz
+          echo "${SYFT_SHA256}  /tmp/syft.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/syft.tar.gz -C /tmp syft
+          sudo mv /tmp/syft /usr/local/bin/syft
+          rm -f /tmp/syft.tar.gz
+          syft version
+
+      - name: Scan hardened Dockerfile for misconfigurations (Trivy config)
+        run: |
+          mkdir -p reports
+          trivy config --format json -o reports/trivy-dockerfile-hardened.json Dockerfile
+          trivy config --format table Dockerfile
+
+      - name: Build hardened Docker image
+        run: |
+          docker build -f Dockerfile -t tasks-api:hardened .
+          docker images tasks-api:hardened
+
+      - name: Scan hardened Docker image (Trivy image)
+        run: |
+          trivy image --format json -o reports/trivy-image-hardened.json tasks-api:hardened
+          trivy image --format table tasks-api:hardened
+
+      - name: Generate and scan CycloneDX container image SBOM
+        run: |
+          syft tasks-api:hardened -o cyclonedx-json=reports/sbom-image.cdx.json
+          trivy sbom --format json -o reports/trivy-sbom-image.json reports/sbom-image.cdx.json
+
+      - name: Upload container security reports and image SBOM
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docker-security-reports
+          path: |
+            reports/trivy-dockerfile-hardened.json
+            reports/trivy-image-hardened.json
+            reports/sbom-image.cdx.json
+            reports/trivy-sbom-image.json
+          if-no-files-found: warn
+          retention-days: 30
+
+
 
 
 
