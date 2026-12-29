@@ -267,13 +267,16 @@ Hardened **`tasks-api:hardened`** (`6311c1478eb3`, Alpine `3.24.4`):
 ## Scenario 5 — Security Gate Blocking: Policy Enforcement in Pull Request
 
 - **Domain:** Automated CI/CD Security Gates & Branch Protection
-- **Status:** Policy & workflow implemented; live PR block test pending *(Manual Step 10.4)*
+- **Status:** Completed (`lab/gate-block-test`, PR `#17`, closed without merging)
 - **Evidence:**
   - Workflow configuration: [ci-security.yml](../.github/workflows/ci-security.yml)
   - Security Policy: [docs/security-policy.md](security-policy.md)
   - Branch protection / gate config screenshot: [docs/evidence/11-security-gates-config.png](evidence/11-security-gates-config.png)
-  - Blocked PR screenshot: `[TODO: attach screenshot docs/evidence/12-gate-blocked-pr.png]`
-  - Passed PR screenshot: `[TODO: attach screenshot docs/evidence/13-gate-passed-pr.png]`
+  - Blocked PR screenshot: [docs/evidence/12-gate-blocked-pr.png](evidence/12-gate-blocked-pr.png)
+  - Passed PR screenshot: [docs/evidence/13-gate-passed-pr.png](evidence/13-gate-passed-pr.png)
+  - Pull Request: https://github.com/ouahabiissam/devsecops-tasks-api/pull/17 (state: `CLOSED`)
+  - Blocked run (`failure`): https://github.com/ouahabiissam/devsecops-tasks-api/actions/runs/52610866253
+  - Fixed run (`success`): https://github.com/ouahabiissam/devsecops-tasks-api/actions/runs/52612405485
 
 ### 1. Description du risque *(Risk description)*
 Informational security scans that exit `0` when vulnerabilities or misconfigurations are detected fail to stop bad code from reaching `main`. Without **blocking Security Gates** coupled to **Branch Protection**, developers can accidentally or maliciously merge failing builds, secrets, `ERROR`-level SAST flaws, or insecure containers and even generate provenance attestations for compromised artifacts.
@@ -291,27 +294,65 @@ Informational security scans that exit `0` when vulnerabilities or misconfigurat
 - **GitHub Branch Protection:** Required status checks configured on `main` (see [docs/evidence/11-security-gates-config.png](evidence/11-security-gates-config.png)).
 
 ### 3. Procédure expérimentale *(Experimental procedure)*
-1. Merge the Phase 10 blocking gates workflow (`ci/add-security-gates`) into `main` and verify `security-gate` passes green on `main`.
-2. Create an isolated branch `lab/gate-block-test` from `main`.
-3. Introduce an intentional high-severity violation (e.g., remove `USER 10001:10001` or set `USER root` in `Dockerfile`, triggering `DS-0002 HIGH`).
-4. Push `lab/gate-block-test` and open a Pull Request against `main`.
-5. Confirm `docker-security` fails with exit `1`, **`security-gate` reports `BLOCKED`**, reports are still uploaded, and GitHub blocks the Merge button. Save `docs/evidence/12-gate-blocked-pr.png`.
-6. Revert/fix the violation on `lab/gate-block-test`, push, confirm all gates and `security-gate` turn green (`PASSED`), save `docs/evidence/13-gate-passed-pr.png`, and close the lab PR without merging.
+1. Merged the Phase 10 blocking gates workflow (`ci/add-security-gates`, PR `#15` & `#16`) into `main` and verified `security-gate` passed green on `main` (run `52609957292`).
+2. Created an isolated branch `lab/gate-block-test` from `main`.
+3. Temporarily changed `USER 10001:10001` to `USER root` on line `35` of `Dockerfile` (commit `1bd074d7709924a5279450e5d65c08da3bcb49c4`).
+4. Pushed `lab/gate-block-test` and opened PR [`#17`](https://github.com/ouahabiissam/devsecops-tasks-api/pull/17) (`test gate block`) against `main`.
+5. Observed `Container Security (Trivy & Syft)` fail with `DS-0002 (HIGH)`, **`Security Gate (Policy Enforcement)` fail**, `Attest Build Provenance (SLSA)` stay `skipped`, and GitHub block the Merge button. Captured [docs/evidence/12-gate-blocked-pr.png](evidence/12-gate-blocked-pr.png).
+6. Restored `USER 10001:10001` (commit `2dfe1af79ffcb1ce145afb355203cfbbdae85622`), pushed to `lab/gate-block-test`, confirmed all 6 scan/build jobs and `security-gate` passed green, captured [docs/evidence/13-gate-passed-pr.png](evidence/13-gate-passed-pr.png), and closed PR `#17` without merging.
 
 ### 4. Résultat observé *(Observed result)*
-- **Local workflow static audit (completed):** Verified `19 / 19` `uses:` references pinned by full 40-char commit SHA (`UNPINNED_COUNT=0`), top-level `permissions: {}`, `security-gate` `permissions: {}`, and `if: always()` on every report upload.
-- **Live PR block run (`lab/gate-block-test`):** `[TODO: execute Manual Step 10.4 and paste exact GitHub Actions run URL, failing step output, and Security Gate summary table — attach docs/evidence/12-gate-blocked-pr.png]`
+- **Local workflow static audit:** Verified `19 / 19` `uses:` references pinned by full 40-char commit SHA (`UNPINNED_COUNT=0`), top-level `permissions: {}`, `security-gate` `permissions: {}`, and `if: always()` on every report upload.
+- **Blocked PR run** ([`52610866253`](https://github.com/ouahabiissam/devsecops-tasks-api/actions/runs/52610866253), commit `1bd074d7709924a5279450e5d65c08da3bcb49c4`, conclusion: **`failure`**):
+
+| Job | Result |
+|---|---|
+| `Build, Test & Package` | `success` |
+| `SAST (Semgrep)` | `success` |
+| `Secrets Scan (Gitleaks)` | `success` |
+| `SCA Dependency Scan (Trivy)` | `success` |
+| `SBOM Generation & Scan (Syft / CycloneDX)` | `success` |
+| `Container Security (Trivy & Syft)` | **`failure`** |
+| `Security Gate (Policy Enforcement)` | **`failure`** |
+| `Attest Build Provenance (SLSA)` | `skipped` |
+
+  **Quoted failing step output (`Enforce Container Security Gate`):**
+  ```text
+  Dockerfile (dockerfile)
+  =======================
+  Tests: 20 (SUCCESSES: 19, FAILURES: 1)
+  Failures: 1 (HIGH: 1, CRITICAL: 0)
+
+  DS-0002 (HIGH): Last USER command in Dockerfile should not be 'root'
+  Dockerfile:35
+    35 [ USER root
+  ```
+  Captured in [docs/evidence/12-gate-blocked-pr.png](evidence/12-gate-blocked-pr.png).
 
 ### 5. Analyse de l'impact *(Impact analysis)*
 - Enforcing non-zero exits plus a unified `security-gate` check eliminates the risk of "scan-and-ignore" drift, blocks merges containing `HIGH`/`CRITICAL` policy violations, and guarantees `attest-artifact` cannot sign unverified or failing builds.
+- Report uploads still ran (`if: always()`), preserving forensic artifacts for triage.
 - False positives and unfixed CVEs remain manageable through the documented 5-condition, time-bound exception process in [docs/security-policy.md](security-policy.md).
 
 ### 6. Correction ou mesure préventive *(Fix or preventive measure)*
-- Remove the intentional `USER root` / lab violation so `Dockerfile` keeps `USER 10001:10001` (and hardened settings from Scenario 4).
+- Restored `USER 10001:10001` (`appuser`) in `Dockerfile` (commit `2dfe1af79ffcb1ce145afb355203cfbbdae85622`), removing the `DS-0002 (HIGH)` violation.
 - Long-term governance: maintain required status checks on `main` and review any `.trivyignore` / `# nosemgrep:` / `.gitleaks.toml` exceptions before expiry (`30d` max for `HIGH`/`CRITICAL`).
 
 ### 7. Résultat du nouveau test *(Re-test result)*
-- `[TODO: paste passing re-run URL and confirm Security Gate Summary reports PASSED for all 6 jobs after fixing lab/gate-block-test — attach docs/evidence/13-gate-passed-pr.png]`
+- **Passed PR re-run** ([`52612405485`](https://github.com/ouahabiissam/devsecops-tasks-api/actions/runs/52612405485), commit `2dfe1af79ffcb1ce145afb355203cfbbdae85622`, conclusion: **`success`**):
+
+| Job | Result |
+|---|---|
+| `Build, Test & Package` | **`success`** |
+| `SAST (Semgrep)` | **`success`** |
+| `Secrets Scan (Gitleaks)` | **`success`** |
+| `SCA Dependency Scan (Trivy)` | **`success`** |
+| `SBOM Generation & Scan (Syft / CycloneDX)` | **`success`** |
+| `Container Security (Trivy & Syft)` | **`success`** |
+| `Security Gate (Policy Enforcement)` | **`success`** |
+| `Attest Build Provenance (SLSA)` | `skipped` *(expected on PR — runs only on `push` to `main`)* |
+
+- Captured in [docs/evidence/13-gate-passed-pr.png](evidence/13-gate-passed-pr.png). PR `#17` was closed without merging to keep `main` clean.
 
 ---
 
