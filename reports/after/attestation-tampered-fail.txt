@@ -1,0 +1,6 @@
+﻿Original SHA256: 5560596D147737031AFAAC85112D67A43A187CC5AFA397E486362947331923F4
+Tampered SHA256: A9EFD213A95414A2DCD12AAB48CC63F3B6B09DFDB1EB8BE97F3D166BEFE6D232
+Exit code:       1
+--- Output ---
+System.Management.Automation.RemoteException
+Error: HTTP 404: Not Found (https://api.github.com/repos/ouahabiissam/devsecops-tasks-api/attestations/sha256:a9efd213a95414a2dcd12aab48cc63f3b6b09dfdb1eb8be97f3d166befe6d232?per_page=30&predicate_type=https%3A%2F%2Fslsa.dev%2Fprovenance%2Fv1)
