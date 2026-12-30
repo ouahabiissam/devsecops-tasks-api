@@ -25,8 +25,11 @@ if ($localSemgrep) {
     Write-Host "Running local Semgrep on $Target..."
     & semgrep scan @extraArgs @rules --json -o $jsonOut $Target
     $jsonExit = $LASTEXITCODE
-    $txtResult = & semgrep scan @extraArgs @rules --text $Target 2>&1
+    $prevEAP = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $txtResult = & semgrep scan @extraArgs @rules --text $Target 2>&1 | ForEach-Object { "$_" }
     $txtExit = $LASTEXITCODE
+    $ErrorActionPreference = $prevEAP
     $txtResult | Out-File -FilePath $txtOut -Encoding utf8
 } else {
     Write-Host "Local Semgrep not found; running via Docker ($semgrepImage) on $Target..."
@@ -34,9 +37,12 @@ if ($localSemgrep) {
     & docker run --rm -v "${pwdPath}:/src" -w /src $semgrepImage `
         semgrep scan @extraArgs @rules --json -o $jsonOut $Target
     $jsonExit = $LASTEXITCODE
+    $prevEAP = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
     $txtResult = & docker run --rm -v "${pwdPath}:/src" -w /src $semgrepImage `
-        semgrep scan @extraArgs @rules --text $Target 2>&1
+        semgrep scan @extraArgs @rules --text $Target 2>&1 | ForEach-Object { "$_" }
     $txtExit = $LASTEXITCODE
+    $ErrorActionPreference = $prevEAP
     $txtResult | Out-File -FilePath $txtOut -Encoding utf8
 }
 
