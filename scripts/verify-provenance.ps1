@@ -28,13 +28,15 @@ Write-Host "SHA256: $origHash"
 Write-Host "`n=== 2. Verifying Genuine Artifact Provenance ($Repo) ==="
 $prevEAP = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
-$verifyOut = & gh attestation verify $ArtifactPath --repo $Repo --format json 2>&1
+$verifyOut = & gh attestation verify $ArtifactPath --repo $Repo --format json
 $verifyExit = $LASTEXITCODE
 $ErrorActionPreference = $prevEAP
-$verifyOut | Out-File -FilePath $validJsonOut -Encoding utf8
+if ($verifyOut) {
+    $verifyOut | Out-File -FilePath $validJsonOut -Encoding utf8
+}
 
 if ($verifyExit -ne 0) {
-    Write-Host $verifyOut
+    if ($verifyOut) { Write-Host ($verifyOut -join "`n") }
     Write-Error "Genuine artifact attestation verification FAILED (exit code $verifyExit)."
     exit $verifyExit
 }

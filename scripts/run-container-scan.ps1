@@ -35,7 +35,10 @@ if (-not $SkipBuild) {
 
 Write-Host "Running Trivy config scan on $DockerfilePath..."
 & $trivyExe config --format json -o $trivyCfgJson $DockerfilePath
-& $trivyExe config --format table $DockerfilePath 2>&1 | Tee-Object -FilePath $trivyCfgTxt
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& $trivyExe config --format table -o $trivyCfgTxt $DockerfilePath
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if (Test-Path $trivyCfgTxt) { Get-Content -Encoding UTF8 $trivyCfgTxt }
 
 $cfgGateExit = 0
 if ($FailOnHighCritical) {
@@ -45,7 +48,10 @@ if ($FailOnHighCritical) {
 
 Write-Host "Running Trivy image scan on $ImageTag..."
 & $trivyExe image --format json -o $trivyImgJson $ImageTag
-& $trivyExe image --format table $ImageTag 2>&1 | Tee-Object -FilePath $trivyImgTxt
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& $trivyExe image --format table -o $trivyImgTxt $ImageTag
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if (Test-Path $trivyImgTxt) { Get-Content -Encoding UTF8 $trivyImgTxt }
 
 $imgGateExit = 0
 if ($FailOnHighCritical) {
@@ -56,8 +62,10 @@ if ($FailOnHighCritical) {
 if ($syftExe) {
     Write-Host "Generating CycloneDX container image SBOM with Syft..."
     & $syftExe $ImageTag -o "cyclonedx-json=$sbomImgJson"
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     Write-Host "Scanning container image SBOM with Trivy..."
     & $trivyExe sbom --format json -o $trivySbomOut $sbomImgJson
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } else {
     Write-Warning "Syft not found; skipping $sbomImgJson generation."
 }
